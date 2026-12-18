@@ -1,0 +1,8 @@
+{
+  "desc": "Skenario 1 - YOLO11n",
+  "model": "yolo11n.pt",
+  "data": "final",
+  "key": "s1_yolo11n",
+  "augmentasi": true,
+  "trained_at": "2026-12-12T21:36:54.314446"
+}

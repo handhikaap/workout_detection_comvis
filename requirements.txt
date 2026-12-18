@@ -1,0 +1,9 @@
+# PyTorch di-install terpisah (versi CUDA jika punya GPU NVIDIA, atau versi CPU biasa)
+# Lihat panduan instalasi di README.md bagian "Cara Menjalankan"
+flask>=3.0
+ultralytics>=8.3.0
+opencv-python>=4.9
+pyyaml>=6.0
+pandas>=2.0
+roboflow>=1.1.0
+tqdm>=4.66

@@ -1,0 +1,51 @@
+{
+  "name": "final",
+  "classes": [
+    "pushup",
+    "squat"
+  ],
+  "per_split": {
+    "train": {
+      "images": 1002,
+      "background": 105,
+      "pushup": 435,
+      "squat": 462
+    },
+    "val": {
+      "images": 236,
+      "background": 30,
+      "pushup": 110,
+      "squat": 96
+    },
+    "test": {
+      "images": 118,
+      "background": 15,
+      "pushup": 56,
+      "squat": 48
+    }
+  },
+  "per_source": {
+    "sekunder": {
+      "images": 1028,
+      "pushup": 549,
+      "squat": 480
+    },
+    "background": {
+      "images": 150,
+      "pushup": 0,
+      "squat": 0
+    },
+    "primer": {
+      "images": 178,
+      "pushup": 52,
+      "squat": 126
+    }
+  },
+  "per_angle": {
+    "tidak_diketahui": {
+      "images": 178,
+      "pushup": 52,
+      "squat": 126
+    }
+  }
+}

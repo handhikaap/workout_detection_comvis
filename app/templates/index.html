@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WorkoutVision AI — Deteksi Gerakan Push-Up &amp; Squat (YOLO11)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- Ambient Glow Background -->
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <!-- Sticky Glass Navbar -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-dot"></span>
+        <span>WorkoutVision<strong>AI</strong></span>
+      </a>
+      <nav class="nav-links">
+        <a href="#demo">Demo Deteksi</a>
+        <a href="#training">Analisis Training</a>
+        <a href="#evaluasi">Evaluasi Model</a>
+        <a href="#dataset">Dataset</a>
+      </nav>
+      <div class="nav-right">
+        <span id="deviceBadge" class="pill pill-subtle">Memuat perangkat...</span>
+        <a href="#demo" class="btn btn-primary btn-sm">Coba Sekarang</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO SECTION -->
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-badge">
+          <span class="pulse-dot"></span>
+          Tugas Akhir Computer Vision · Arsitektur YOLO11
+        </div>
+        <h1 class="hero-title">
+          Deteksi Gerakan <span class="gradient-text">Push-Up &amp; Squat</span><br />
+          dari Berbagai Sudut Kamera
+        </h1>
+        <p class="hero-subtitle">
+          Sistem pengenalan gerakan workout berbasis Convolutional Neural Network (<strong>YOLO11</strong>)
+          secara real-time, dilengkapi analisis kurva training otomatis untuk memantau
+          <em>Good Fit</em> maupun <em>Overfitting</em> serta metrik evaluasi lengkap.
+        </p>
+        <div class="hero-actions">
+          <a href="#demo" class="btn btn-primary btn-lg">Mulai Deteksi Gerakan ↓</a>
+          <a href="#training" class="btn btn-ghost btn-lg">Lihat Grafik Training</a>
+        </div>
+
+        <!-- Live Hero KPI Strip -->
+        <div class="kpi-strip" id="heroKpis">
+          <div class="kpi-card">
+            <span class="kpi-label">mAP@0.5 (Test Set)</span>
+            <span class="kpi-value" id="kpiMap50">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Precision</span>
+            <span class="kpi-value" id="kpiPrecision">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Recall</span>
+            <span class="kpi-value" id="kpiRecall">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Kecepatan GPU</span>
+            <span class="kpi-value" id="kpiFps">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURE HIGHLIGHTS -->
+    <section class="section section-compact">
+      <div class="container features-grid">
+        <article class="feature-card">
+          <div class="feature-icon icon-emerald">⚡</div>
+          <h3>Real-Time &amp; Ringan</h3>
+          <p>Model YOLO11n berukuran ±5,5 MB mampu berjalan mulus hingga puluhan FPS di GPU RTX.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon icon-cyan">📐</div>
+          <h3>Bebas Sudut Kamera</h3>
+          <p>Dilatih untuk mengenali gerakan push-up &amp; squat dari sudut samping, depan, diagonal, maupun atas.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon icon-violet">📈</div>
+          <h3>Transparan &amp; Terukur</h3>
+          <p>Grafik train vs validation loss, deteksi overfitting otomatis, confusion matrix, hingga PR &amp; F1 curve.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- SECTION 1: INTERACTIVE DETECTION DEMO -->
+    <section id="demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">01 · DEMO INTERAKTIF</span>
+          <h2>Uji Deteksi Gerakan Secara Langsung</h2>
+          <p>Pilih mode upload gambar, video, atau kamera webcam real-time untuk mencoba model YOLO11.</p>
+        </div>
+
+        <div class="glass-panel">
+          <!-- Controls Bar -->
+          <div class="demo-toolbar">
+            <div class="segmented" role="tablist">
+              <button class="seg-btn active" data-tab="image">📷 Upload Gambar</button>
+              <button class="seg-btn" data-tab="video">🎬 Upload Video</button>
+              <button class="seg-btn" data-tab="webcam">🎥 Webcam Real-Time</button>
+            </div>
+
+            <div class="demo-settings">
+              <label class="control-inline">
+                <span>Model</span>
+                <select id="modelSelect" class="select-input"></select>
+              </label>
+              <label class="control-inline">
+                <span>Confidence: <strong id="confVal">50%</strong></span>
+                <input id="confSlider" type="range" min="0.15" max="0.95" step="0.05" value="0.50" />
+              </label>
+            </div>
+          </div>
+
+          <!-- TAB: IMAGE -->
+          <div class="tab-panel active" id="tab-image">
+            <div class="dropzone" id="imgDropzone">
+              <input type="file" id="imgInput" accept="image/*" hidden />
+              <div class="dropzone-icon">🖼️</div>
+              <p class="dropzone-title">Tarik &amp; lepas gambar di sini, atau <span>klik untuk memilih</span></p>
+              <p class="dropzone-hint">Format JPG, PNG, WEBP · Foto gerakan push-up atau squat</p>
+            </div>
+
+            <div id="imgLoading" class="loading-bar hidden">
+              <div class="spinner"></div>
+              <span>Mendeteksi gerakan dengan YOLO11...</span>
+            </div>
+
+            <div id="imgResultWrap" class="result-grid hidden">
+              <div class="result-media">
+                <img id="imgResult" alt="Hasil Deteksi" />
+              </div>
+              <div class="result-info">
+                <div class="result-header">
+                  <h3>Hasil Deteksi</h3>
+                  <span id="imgSpeed" class="pill pill-emerald">0 ms</span>
+                </div>
+                <div id="imgDetList" class="det-list"></div>
+                <a id="imgDownload" class="btn btn-ghost btn-sm" download="hasil_deteksi.jpg">⬇ Download Gambar Hasil</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB: VIDEO -->
+          <div class="tab-panel" id="tab-video">
+            <div class="dropzone" id="vidDropzone">
+              <input type="file" id="vidInput" accept="video/*" hidden />
+              <div class="dropzone-icon">🎬</div>
+              <p class="dropzone-title">Tarik &amp; lepas video di sini, atau <span>klik untuk memilih</span></p>
+              <p class="dropzone-hint">Format MP4, MOV, AVI · Maksimal 200 MB</p>
+            </div>
+
+            <div id="vidLoading" class="loading-progress hidden">
+              <div class="loading-row">
+                <div class="spinner"></div>
+                <span id="vidProgressText">Mengunggah &amp; menyiapkan video...</span>
+              </div>
+              <div class="progress-track">
+                <div id="vidProgressBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div id="vidResultWrap" class="result-grid hidden">
+              <div class="result-media">
+                <video id="vidResult" controls playsinline></video>
+              </div>
+              <div class="result-info">
+                <div class="result-header">
+                  <h3>Ringkasan Video</h3>
+                  <span id="vidFps" class="pill pill-cyan">0 FPS</span>
+                </div>
+                <div id="vidStats" class="det-list"></div>
+                <a id="vidDownload" class="btn btn-primary btn-sm" download>⬇ Download Video Hasil</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB: WEBCAM -->
+          <div class="tab-panel" id="tab-webcam">
+            <div class="webcam-wrap">
+              <div class="webcam-stage">
+                <video id="camVideo" autoplay playsinline muted></video>
+                <canvas id="camCanvas"></canvas>
+                <div class="webcam-hud">
+                  <span id="camStatus" class="pill pill-subtle">Kamera Mati</span>
+                  <span id="camFps" class="pill pill-emerald hidden">0 FPS</span>
+                </div>
+                <div id="camPlaceholder" class="webcam-placeholder">
+                  <div class="dropzone-icon">🎥</div>
+                  <p>Klik <strong>Mulai Kamera</strong> untuk mendeteksi gerakan push-up &amp; squat secara real-time</p>
+                </div>
+              </div>
+              <div class="webcam-bar">
+                <div class="webcam-actions">
+                  <button id="btnStartCam" class="btn btn-primary">▶ Mulai Kamera</button>
+                  <button id="btnStopCam" class="btn btn-danger hidden">■ Hentikan</button>
+                </div>
+                <div id="camLiveLabel" class="live-detected">Menunggu deteksi...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: TRAINING CURVES & OVERFITTING ANALYSIS -->
+    <section id="training" class="section">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <span class="eyebrow">02 · ANALISIS TRAINING</span>
+            <h2>Grafik Loss &amp; Deteksi Overfitting</h2>
+            <p>Memantau perkembangan training di setiap epoch untuk memastikan model belajar optimal.</p>
+          </div>
+          <label class="control-inline">
+            <span>Skenario</span>
+            <select id="trainScenarioSelect" class="select-input"></select>
+          </label>
+        </div>
+
+        <!-- Automatic Fit Status Banner -->
+        <div id="fitBanner" class="fit-banner fit-good">
+          <div class="fit-left">
+            <span id="fitIcon" class="fit-icon">✓</span>
+            <div>
+              <h3 id="fitTitle">Memuat analisis training...</h3>
+              <p id="fitDetail"></p>
+            </div>
+          </div>
+          <div class="fit-badges">
+            <div class="mini-stat">
+              <span>Best Epoch</span>
+              <strong id="bestEpochVal">—</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Train Loss Akhir</span>
+              <strong id="finalTrainLoss">—</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Val Loss Akhir</span>
+              <strong id="finalValLoss">—</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2 Interactive Charts -->
+        <div class="charts-grid">
+          <div class="glass-panel chart-card">
+            <div class="chart-header">
+              <div>
+                <h3>Train Loss vs Validation Loss</h3>
+                <p>Garis turun bersama = <strong>Good Fit</strong> · Val loss naik saat train turun = <strong>Overfitting</strong></p>
+              </div>
+              <div class="chip-group" id="lossTypeChips">
+                <button class="chip active" data-loss="total">Total</button>
+                <button class="chip" data-loss="box">Box</button>
+                <button class="chip" data-loss="cls">Cls</button>
+                <button class="chip" data-loss="dfl">DFL</button>
+              </div>
+            </div>
+            <div class="chart-box" id="lossChart"></div>
+          </div>
+
+          <div class="glass-panel chart-card">
+            <div class="chart-header">
+              <div>
+                <h3>Perkembangan Akurasi per Epoch</h3>
+                <p>Precision, Recall, mAP@0.5, dan mAP@0.5:0.95 selama proses training</p>
+              </div>
+            </div>
+            <div class="chart-box" id="metricsChart"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: MODEL EVALUATION & SCENARIO COMPARISON -->
+    <section id="evaluasi" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">03 · EVALUASI MODEL</span>
+          <h2>Performa Pengujian pada Test Set</h2>
+          <p>Hasil pengujian model pada gambar uji terpisah yang belum pernah dilihat saat training.</p>
+        </div>
+
+        <!-- Detailed Metric Tiles -->
+        <div class="metrics-row" id="evalMetricsRow"></div>
+
+        <!-- Per-Class Breakdown & Confusion Matrix -->
+        <div class="eval-grid">
+          <div class="glass-panel eval-card">
+            <h3>Akurasi per Kelas Gerakan</h3>
+            <p class="muted">Perbandingan performa deteksi kelas <code>pushup</code> dan <code>squat</code> pada test set.</p>
+            <div id="perClassWrap" class="class-bars"></div>
+          </div>
+
+          <div class="glass-panel eval-card">
+            <h3>Confusion Matrix</h3>
+            <p class="muted">Jumlah prediksi benar vs salah antar kelas pada test set.</p>
+            <div id="cmWrap" class="cm-wrap"></div>
+          </div>
+        </div>
+
+        <!-- Official Ultralytics Curve Gallery -->
+        <div class="glass-panel gallery-panel">
+          <div class="chart-header">
+            <div>
+              <h3>Kurva Evaluasi &amp; Sampel Prediksi</h3>
+              <p>Klik gambar untuk memperbesar (PR Curve, F1 Curve, Confusion Matrix, dan hasil prediksi test set)</p>
+            </div>
+          </div>
+          <div id="plotGallery" class="plot-gallery"></div>
+        </div>
+
+        <!-- Scenario Comparison Table -->
+        <div class="glass-panel table-panel">
+          <div class="chart-header">
+            <div>
+              <h3>Perbandingan Skenario Eksperimen</h3>
+              <p>Otomatis bertambah setiap kali kamu melatih skenario baru (YOLO11s, 50/100 epoch, tanpa primer, tanpa augmentasi)</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="comparisonTable">
+              <thead>
+                <tr>
+                  <th>Skenario</th>
+                  <th>Precision</th>
+                  <th>Recall</th>
+                  <th>F1-Score</th>
+                  <th>mAP@0.5</th>
+                  <th>mAP@0.5:0.95</th>
+                  <th>Inferensi</th>
+                  <th>FPS GPU</th>
+                  <th>FPS CPU</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: DATASET SUMMARY -->
+    <section id="dataset" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">04 · RINGKASAN DATASET</span>
+          <h2>Komposisi Dataset Push-Up &amp; Squat</h2>
+          <p>Distribusi gambar pada split Train, Validation, dan Test yang seimbang antar kelas.</p>
+        </div>
+
+        <div class="eval-grid">
+          <div class="glass-panel eval-card">
+            <h3>Distribusi Split Dataset (70 / 20 / 10)</h3>
+            <div id="datasetChart" class="chart-box chart-box-sm"></div>
+          </div>
+          <div class="glass-panel eval-card">
+            <h3>Statistik Sumber &amp; Keseimbangan Kelas</h3>
+            <div id="datasetSummaryCards" class="ds-cards"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>WorkoutVision AI</strong> · Implementasi YOLO11 untuk Deteksi Gerakan Push-Up &amp; Squat
+      </div>
+      <div class="muted">Dibangun dengan YOLO11 · OpenCV · PyTorch · Flask</div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal for Plot Zoom -->
+  <div id="lightbox" class="lightbox hidden">
+    <button id="lightboxClose" class="lightbox-close" aria-label="Tutup">&times;</button>
+    <img id="lightboxImg" alt="Preview" />
+    <p id="lightboxCaption"></p>
+  </div>
+
+  <!-- Floating Chart Tooltip -->
+  <div id="chartTooltip" class="chart-tooltip hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

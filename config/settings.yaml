@@ -1,0 +1,52 @@
+# ============================================================
+# Konfigurasi utama project Deteksi Gerakan Push-Up & Squat
+# ============================================================
+
+# Kelas target (urutan = index kelas YOLO)
+classes:
+  - pushup
+  - squat
+
+# Pemetaan nama kelas dari dataset sekunder -> kelas target.
+# Nama kelas dataset Roboflow/Kaggle sering berbeda-beda, tambahkan di sini.
+# Kelas yang TIDAK ada di daftar ini akan DIBUANG.
+class_mapping:
+  pushup: pushup
+  push-up: pushup
+  push-down: pushup
+  push_up: pushup
+  pushups: pushup
+  push-ups: pushup
+  "push up": pushup
+  squat: squat
+  squats: squat
+  squat-phase: squat
+  prepare: squat
+  right: squat
+
+# Batasi maksimal gambar per dataset sekunder agar kelas pushup & squat seimbang
+max_per_dataset: 550
+
+# Sudut kamera (dipakai di nama file video primer & statistik dataset)
+angles:
+  - samping
+  - depan
+  - diagonal
+  - atas
+
+# Pembagian dataset sekunder (data primer selalu masuk TRAIN)
+split:
+  train: 0.7
+  val: 0.2
+  test: 0.1
+
+seed: 42
+
+# Pengaturan training (aman untuk RTX 3050 Ti 4 GB)
+train:
+  imgsz: 640
+  batch: 8          # turunkan ke 4 kalau muncul "CUDA out of memory"
+  workers: 2        # Windows: 2-4
+  patience: 20      # early stopping
+  epochs: 100
+  base_model: yolo11n.pt   # model dasar untuk skenario 2-4

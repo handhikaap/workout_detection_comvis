@@ -1,0 +1,55 @@
+# ============================================================
+# .gitignore — Project Deteksi Gerakan Workout (YOLO11)
+# ============================================================
+
+# 1. Environment & Cache Python (TIDAK di-push)
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# 2. File Rahasia / API Key (WAJIB TIDAK di-push!)
+.env
+.env.*
+
+# 3. Dataset & Video Mentah — terlalu besar (±389 MB+, simpan di Google Drive)
+data/raw_videos/**/*
+data/frames/**/*
+data/sources/**/*
+data/datasets/**/*
+!data/**/.gitkeep
+
+# 4. Output Video Sementara Website (±1,5 GB!)
+app/outputs/
+app/outputs/**/*
+
+# 5. File Berat Hasil Training (tetap simpan results.csv & scenario.json untuk grafik website!)
+runs/*
+!runs/.gitkeep
+!runs/train/
+runs/train/*/*
+!runs/train/*/results.csv
+!runs/train/*/scenario.json
+!runs/train/*/args.yaml
+
+# 6. Bobot Pretrained di Root (otomatis ter-download ulang)
+#    Catatan: models/*.pt (model final ±5-20 MB) TETAP di-push agar website langsung jalan.
+/yolo*.pt
+*.cache
+
+# 7. Video & Arsip Besar
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.zip
+
+# 8. Editor, OS & Config Lokal
+.vscode/
+.idea/
+.ultralytics/
+.DS_Store
+Thumbs.db
