@@ -514,6 +514,7 @@ input[type="range"] { accent-color: var(--emerald); cursor: pointer; }
 }
 .det-pushup { color: var(--emerald); }
 .det-squat { color: var(--cyan); }
+.det-other { color: var(--violet); }
 .det-conf { font-family: var(--mono); font-weight: 700; color: var(--text); }
 
 /* Webcam */
@@ -534,6 +535,7 @@ input[type="range"] { accent-color: var(--emerald); cursor: pointer; }
   height: 100%;
   object-fit: contain;
 }
+.webcam-stage video.mirrored { transform: scaleX(-1); }
 .webcam-hud {
   position: absolute;
   top: 14px;
@@ -664,6 +666,56 @@ input[type="range"] { accent-color: var(--emerald); cursor: pointer; }
   color: #6ee7b7;
 }
 
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+}
+.legend-line {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2.5px solid var(--emerald);
+}
+.legend-dash { border-top-style: dashed; }
+.legend-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.ov-card {
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-top: 10px;
+}
+.ov-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.ov-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.ov-card-stats strong {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
 /* Evaluation Section */
 .metrics-row {
   display: grid;
@@ -769,6 +821,31 @@ input[type="range"] { accent-color: var(--emerald); cursor: pointer; }
 .data-table th { color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
 .data-table td { font-family: var(--mono); }
 .data-table td:first-child { font-family: var(--font); font-weight: 700; color: var(--emerald); }
+
+/* Tambahan Tabel Perbandingan */
+.table-panel { margin-bottom: 22px; }
+.table-panel-spaced { margin-top: 22px; }
+.data-table-neutral td:first-child {
+  color: var(--text);
+  font-weight: 600;
+}
+.sc-note {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.row-pending td { color: var(--text-muted); opacity: 0.72; }
+.row-pending td:first-child { color: #cbd5e1; }
+.pill-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+.diff-pos { color: #34d399; font-weight: 700; }
+.diff-neg { color: #fb7185; font-weight: 700; }
 
 /* Dataset Cards */
 .ds-cards {

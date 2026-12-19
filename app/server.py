@@ -1,12 +1,15 @@
 """
 Web Landing Page — Deteksi Gerakan Workout Push-Up & Squat (YOLO11)
 Jalankan: python app/server.py
-Buka di browser: http://127.0.0.1:5000
+Buka di browser: http://127.0.0.1:8000
 """
 import base64
 import csv
 import json
+import math
 import os
+import re
+import socket
 import threading
 import time
 import uuid
@@ -39,16 +42,34 @@ DEVICE = 0 if torch.cuda.is_available() else "cpu"
 _RAW_DEV = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 DEVICE_NAME = _RAW_DEV.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "").strip()
 _MODEL_CACHE: dict[str, YOLO] = {}
+_MODEL_LOCKS: dict[str, threading.Lock] = {}
+_CACHE_LOCK = threading.Lock()
+_JOBS_LOCK = threading.Lock()
 _VIDEO_JOBS: dict[str, dict] = {}
 
 CLASS_COLORS = {
-    "pushup": (16, 185, 129),   # Emerald (BGR: 129, 185, 16 -> converted below)
+    "pushup": (16, 185, 129),   # Emerald
     "squat": (56, 189, 248),    # Sky Cyan
 }
 
 
+def normalize_label(label: str) -> str:
+    """Samakan variasi penulisan kelas, mis. 'PUSH UP' / 'push-up' -> 'pushup'."""
+    return "".join(ch for ch in str(label).lower() if ch.isalnum())
+
+
+def parse_conf(raw: str | None, default: float = 0.5) -> float:
+    try:
+        val = float(raw) if raw is not None else default
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val):
+        return default
+    return max(0.05, min(0.95, val))
+
+
 def get_bgr(label: str) -> tuple[int, int, int]:
-    rgb = CLASS_COLORS.get(label.lower(), (168, 85, 247))
+    rgb = CLASS_COLORS.get(normalize_label(label), (168, 85, 247))
     return (rgb[2], rgb[1], rgb[0])
 
 
@@ -58,14 +79,23 @@ def list_models() -> list[str]:
     return sorted(p.stem for p in MODELS_DIR.glob("*.pt"))
 
 
-def load_model(name: str | None = None) -> tuple[str, YOLO]:
+def load_model(name: str | None = None) -> tuple[str, YOLO, threading.Lock]:
     models = list_models()
     if not models:
         raise FileNotFoundError("Belum ada file model (.pt) di folder models/.")
     selected = name if name in models else models[0]
-    if selected not in _MODEL_CACHE:
-        _MODEL_CACHE[selected] = YOLO(str(MODELS_DIR / f"{selected}.pt"))
-    return selected, _MODEL_CACHE[selected]
+    with _CACHE_LOCK:
+        if selected not in _MODEL_CACHE:
+            _MODEL_CACHE[selected] = YOLO(str(MODELS_DIR / f"{selected}.pt"))
+            _MODEL_LOCKS[selected] = threading.Lock()
+        return selected, _MODEL_CACHE[selected], _MODEL_LOCKS[selected]
+
+
+def _update_job(job_id: str, **fields) -> None:
+    with _JOBS_LOCK:
+        job = _VIDEO_JOBS.get(job_id)
+        if job is not None:
+            job.update(fields)
 
 
 def draw_detections(frame: np.ndarray, res) -> tuple[np.ndarray, list[dict]]:
@@ -77,9 +107,10 @@ def draw_detections(frame: np.ndarray, res) -> tuple[np.ndarray, list[dict]]:
     names = res.names
     for box in res.boxes:
         x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].cpu().numpy()]
-        conf = float(box.conf[0].cpu().numpy())
-        cls_id = int(box.cls[0].cpu().numpy())
+        conf = float(box.conf[0].item())
+        cls_id = int(box.cls[0].item())
         label = str(names.get(cls_id, cls_id))
+        canonical = normalize_label(label)
         color = get_bgr(label)
 
         cv2.rectangle(img, (x1, y1), (x2, y2), color, 3)
@@ -87,15 +118,31 @@ def draw_detections(frame: np.ndarray, res) -> tuple[np.ndarray, list[dict]]:
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
         ty1 = max(0, y1 - th - 14)
         cv2.rectangle(img, (x1, ty1), (x1 + tw + 16, ty1 + th + 12), color, -1)
-        cv2.putText(img, text, (x1 + 8, ty1 + th + 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (10, 15, 25), 2, cv2.LINE_AA)
+        cv2.putText(
+            img,
+            text,
+            (x1 + 8, ty1 + th + 5),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (10, 15, 25),
+            2,
+            cv2.LINE_AA,
+        )
 
         detections.append({
             "label": label,
+            "canonical": canonical,
             "confidence": round(conf, 4),
             "bbox": [x1, y1, x2, y2],
         })
     return img, detections
+
+
+def encode_jpg_b64(img: np.ndarray, quality: int = 90) -> str:
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+    if not ok:
+        raise RuntimeError("Gagal mengkodekan gambar hasil.")
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
 
 def analyze_fit(rows: list[dict]) -> dict:
@@ -162,6 +209,8 @@ def analyze_fit(rows: list[dict]) -> dict:
 
 
 def read_training_csv(scenario: str) -> dict | None:
+    if not scenario or scenario in (".", "..") or Path(scenario).name != scenario:
+        return None
     csv_path = RUNS_DIR / scenario / "results.csv"
     if not csv_path.exists():
         return None
@@ -170,15 +219,17 @@ def read_training_csv(scenario: str) -> dict | None:
     with open(csv_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for r in reader:
-            clean = {k.strip(): v.strip() for k, v in r.items() if k}
-            tb = float(clean.get("train/box_loss", 0))
-            tc = float(clean.get("train/cls_loss", 0))
-            td = float(clean.get("train/dfl_loss", 0))
-            vb = float(clean.get("val/box_loss", 0))
-            vc = float(clean.get("val/cls_loss", 0))
-            vd = float(clean.get("val/dfl_loss", 0))
+            clean = {k.strip(): (v.strip() if v is not None else "") for k, v in r.items() if k}
+            if not clean or not clean.get("epoch"):
+                continue
+            tb = float(clean.get("train/box_loss") or 0)
+            tc = float(clean.get("train/cls_loss") or 0)
+            td = float(clean.get("train/dfl_loss") or 0)
+            vb = float(clean.get("val/box_loss") or 0)
+            vc = float(clean.get("val/cls_loss") or 0)
+            vd = float(clean.get("val/dfl_loss") or 0)
             rows.append({
-                "epoch": int(float(clean.get("epoch", 0))),
+                "epoch": int(float(clean.get("epoch") or 0)),
                 "train_box": round(tb, 4),
                 "train_cls": round(tc, 4),
                 "train_dfl": round(td, 4),
@@ -187,10 +238,10 @@ def read_training_csv(scenario: str) -> dict | None:
                 "val_cls": round(vc, 4),
                 "val_dfl": round(vd, 4),
                 "val_total": round(vb + vc + vd, 4),
-                "precision": round(float(clean.get("metrics/precision(B)", 0)), 4),
-                "recall": round(float(clean.get("metrics/recall(B)", 0)), 4),
-                "map50": round(float(clean.get("metrics/mAP50(B)", 0)), 4),
-                "map50_95": round(float(clean.get("metrics/mAP50-95(B)", 0)), 4),
+                "precision": round(float(clean.get("metrics/precision(B)") or 0), 4),
+                "recall": round(float(clean.get("metrics/recall(B)") or 0), 4),
+                "map50": round(float(clean.get("metrics/mAP50(B)") or 0), 4),
+                "map50_95": round(float(clean.get("metrics/mAP50-95(B)") or 0), 4),
             })
 
     meta_path = RUNS_DIR / scenario / "scenario.json"
@@ -255,36 +306,42 @@ def api_predict_image():
     if "file" not in request.files:
         return jsonify({"error": "File gambar belum dipilih."}), 400
     raw = request.files["file"].read()
+    if not raw:
+        return jsonify({"error": "File gambar kosong."}), 400
     arr = np.frombuffer(raw, np.uint8)
     frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if frame is None:
         return jsonify({"error": "File bukan gambar yang valid."}), 400
 
-    conf = float(request.form.get("conf", 0.5))
+    conf = parse_conf(request.form.get("conf"), 0.5)
     model_name = request.form.get("model")
-    selected, model = load_model(model_name)
+    try:
+        selected, model, lock = load_model(model_name)
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
 
-    t0 = time.perf_counter()
-    res = model.predict(frame, conf=conf, device=DEVICE, verbose=False)[0]
-    ms = (time.perf_counter() - t0) * 1000
+    with lock:
+        t0 = time.perf_counter()
+        res = model.predict(frame, conf=conf, iou=0.5, device=DEVICE, half=False, verbose=False)[0]
+        ms = (time.perf_counter() - t0) * 1000
     annotated, detections = draw_detections(frame, res)
 
-    ok, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
-    if not ok:
-        return jsonify({"error": "Gagal mengkodekan gambar hasil."}), 500
-    b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+    try:
+        b64 = encode_jpg_b64(annotated, 90)
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 500
 
     return jsonify({
         "model": selected,
         "inference_ms": round(ms, 1),
         "detections": detections,
-        "image_base64": f"data:image/jpeg;base64,{b64}",
+        "image_base64": b64,
     })
 
 
 @app.route("/api/predict/frame", methods=["POST"])
 def api_predict_frame():
-    """Endpoint ringan untuk Webcam Real-Time: kirim JPEG raw -> balikkan bbox JSON."""
+    """Endpoint ringan Webcam Real-Time: dukung low_conf agar hysteresis client stabil."""
     raw = request.data
     if not raw:
         return jsonify({"error": "Frame kosong."}), 400
@@ -293,23 +350,35 @@ def api_predict_frame():
     if frame is None:
         return jsonify({"error": "Frame tidak valid."}), 400
 
-    conf = float(request.args.get("conf", 0.5))
-    model_name = request.args.get("model")
-    selected, model = load_model(model_name)
-
     h, w = frame.shape[:2]
-    t0 = time.perf_counter()
-    res = model.predict(frame, conf=conf, device=DEVICE, verbose=False)[0]
-    ms = (time.perf_counter() - t0) * 1000
+    if h <= 0 or w <= 0:
+        return jsonify({"error": "Dimensi frame tidak valid."}), 400
+
+    conf = parse_conf(request.args.get("conf"), 0.5)
+    low_raw = request.args.get("low_conf")
+    infer_conf = min(conf, parse_conf(low_raw, conf)) if low_raw is not None else conf
+    model_name = request.args.get("model")
+
+    try:
+        selected, model, lock = load_model(model_name)
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+    with lock:
+        t0 = time.perf_counter()
+        res = model.predict(frame, conf=infer_conf, iou=0.5, device=DEVICE, half=False, verbose=False)[0]
+        ms = (time.perf_counter() - t0) * 1000
 
     detections = []
     if res.boxes is not None and len(res.boxes) > 0:
         names = res.names
         for box in res.boxes:
             x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().tolist()
+            label = str(names.get(int(box.cls[0].item()), ""))
             detections.append({
-                "label": str(names.get(int(box.cls[0]), "")),
-                "confidence": round(float(box.conf[0]), 4),
+                "label": label,
+                "canonical": normalize_label(label),
+                "confidence": round(float(box.conf[0].item()), 4),
                 "bbox_norm": [x1 / w, y1 / h, x2 / w, y2 / h],
             })
 
@@ -321,67 +390,78 @@ def api_predict_frame():
 
 
 def _process_video_job(job_id: str, in_path: Path, out_path: Path, out_name: str, model_name: str | None, conf: float):
-    job = _VIDEO_JOBS[job_id]
+    cap = None
+    writer = None
     try:
-        selected, model = load_model(model_name)
+        selected, model, lock = load_model(model_name)
         cap = cv2.VideoCapture(str(in_path))
         if not cap.isOpened():
-            job.update(status="error", error="Gagal membuka file video.")
+            _update_job(job_id, status="error", error="Gagal membuka file video.")
             return
 
         src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total_src = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         w0 = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h0 = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if w0 <= 0 or h0 <= 0:
+            _update_job(job_id, status="error", error="Resolusi video tidak valid.")
+            return
 
-        # Kecilkan resolusi jika > 960px agar encoding 4x lebih cepat tapi tetap tajam
         scale = min(1.0, 960.0 / max(w0, 1))
-        w = int(round(w0 * scale)) // 2 * 2
-        h = int(round(h0 * scale)) // 2 * 2
+        w = max(2, int(round(w0 * scale)) // 2 * 2)
+        h = max(2, int(round(h0 * scale)) // 2 * 2)
 
-        # Jika video > 30 FPS (mis. 60 FPS), proses tiap 2 frame (output ~25-30 FPS, 2x lebih cepat)
         stride = max(1, int(round(src_fps / 24.0))) if src_fps > 30 else 1
-        out_fps = src_fps / stride
+        out_fps = max(1.0, src_fps / stride)
         est_total = max(1, total_src // stride) if total_src > 0 else 0
-        job["total_frames"] = est_total
+        _update_job(job_id, total_frames=est_total)
 
         writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"avc1"), out_fps, (w, h))
         if not writer.isOpened():
+            writer.release()
             writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), out_fps, (w, h))
+        if not writer.isOpened():
+            _update_job(job_id, status="error", error="Gagal membuat file video output.")
+            return
 
         processed = 0
         src_idx = 0
         class_frames = {"pushup": 0, "squat": 0}
         batch_frames: list[np.ndarray] = []
         batch_size = 8 if torch.cuda.is_available() else 4
-        use_half = torch.cuda.is_available()
         t_start = time.perf_counter()
 
         def flush_batch():
             nonlocal processed
             if not batch_frames:
                 return
-            results = model.predict(batch_frames, conf=conf, device=DEVICE, half=use_half, verbose=False)
+            with lock:
+                results = model.predict(
+                    batch_frames,
+                    conf=conf,
+                    iou=0.5,
+                    device=DEVICE,
+                    half=False,
+                    verbose=False,
+                )
             for frm, res in zip(batch_frames, results):
                 annotated, dets = draw_detections(frm, res)
-                for lbl in {d["label"].lower() for d in dets}:
+                for lbl in {d["canonical"] for d in dets}:
                     if lbl in class_frames:
                         class_frames[lbl] += 1
                 writer.write(annotated)
                 processed += 1
             batch_frames.clear()
             elapsed = max(time.perf_counter() - t_start, 1e-6)
-            job["processed"] = processed
-            job["avg_fps"] = round(processed / elapsed, 1)
-            if est_total > 0:
-                job["progress"] = min(99, int(processed * 100 / est_total))
+            progress = min(99, int(processed * 100 / est_total)) if est_total > 0 else 0
+            _update_job(job_id, processed=processed, avg_fps=round(processed / elapsed, 1), progress=progress)
 
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
             if src_idx % stride == 0:
-                if scale < 1.0:
+                if frame.shape[1] != w or frame.shape[0] != h:
                     frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
                 batch_frames.append(frame)
                 if len(batch_frames) >= batch_size:
@@ -389,11 +469,10 @@ def _process_video_job(job_id: str, in_path: Path, out_path: Path, out_name: str
             src_idx += 1
 
         flush_batch()
-        cap.release()
-        writer.release()
 
         elapsed = max(time.perf_counter() - t_start, 1e-6)
-        job.update(
+        _update_job(
+            job_id,
             status="done",
             progress=100,
             model=selected,
@@ -404,8 +483,12 @@ def _process_video_job(job_id: str, in_path: Path, out_path: Path, out_name: str
             filename=out_name,
         )
     except Exception as exc:
-        job.update(status="error", error=str(exc))
+        _update_job(job_id, status="error", error=str(exc))
     finally:
+        if cap is not None:
+            cap.release()
+        if writer is not None:
+            writer.release()
         in_path.unlink(missing_ok=True)
 
 
@@ -413,26 +496,39 @@ def _process_video_job(job_id: str, in_path: Path, out_path: Path, out_name: str
 def api_predict_video():
     if "file" not in request.files:
         return jsonify({"error": "File video belum dipilih."}), 400
+    uploaded = request.files["file"]
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "File video belum dipilih."}), 400
 
-    conf = float(request.form.get("conf", 0.5))
+    conf = parse_conf(request.form.get("conf"), 0.5)
     model_name = request.form.get("model")
 
-    uid = uuid.uuid4().hex[:8]
-    in_path = OUTPUT_DIR / f"in_{uid}.mp4"
-    out_name = f"hasil_{model_name or 'yolo11'}_{uid}.mp4"
-    out_path = OUTPUT_DIR / out_name
-    request.files["file"].save(str(in_path))
+    try:
+        selected, _, _ = load_model(model_name)
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
 
-    _VIDEO_JOBS[uid] = {
-        "status": "processing",
-        "progress": 0,
-        "processed": 0,
-        "total_frames": 0,
-        "avg_fps": 0.0,
-    }
+    safe_model = re.sub(r"[^a-zA-Z0-9_-]", "_", selected)
+    raw_ext = Path(uploaded.filename).suffix.lower()
+    in_ext = raw_ext if raw_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm"} else ".mp4"
+
+    uid = uuid.uuid4().hex[:8]
+    in_path = OUTPUT_DIR / f"in_{uid}{in_ext}"
+    out_name = f"hasil_{safe_model}_{uid}.mp4"
+    out_path = OUTPUT_DIR / out_name
+    uploaded.save(str(in_path))
+
+    with _JOBS_LOCK:
+        _VIDEO_JOBS[uid] = {
+            "status": "processing",
+            "progress": 0,
+            "processed": 0,
+            "total_frames": 0,
+            "avg_fps": 0.0,
+        }
     th = threading.Thread(
         target=_process_video_job,
-        args=(uid, in_path, out_path, out_name, model_name, conf),
+        args=(uid, in_path, out_path, out_name, selected, conf),
         daemon=True,
     )
     th.start()
@@ -441,10 +537,12 @@ def api_predict_video():
 
 @app.route("/api/video-status/<job_id>")
 def api_video_status(job_id: str):
-    job = _VIDEO_JOBS.get(job_id)
-    if not job:
+    with _JOBS_LOCK:
+        job = _VIDEO_JOBS.get(job_id)
+        snapshot = dict(job) if job is not None else None
+    if snapshot is None:
         return jsonify({"error": "Job tidak ditemukan."}), 404
-    return jsonify(job)
+    return jsonify(snapshot)
 
 
 @app.route("/eval-assets/<path:filename>")
@@ -458,7 +556,6 @@ def serve_output(filename: str):
 
 
 def pick_free_port(candidates=(8000, 8080, 8888, 3000, 5050, 0)) -> int:
-    import socket
     env_port = os.environ.get("PORT")
     if env_port and env_port.isdigit():
         return int(env_port)
