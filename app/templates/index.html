@@ -105,7 +105,7 @@
         <div class="section-head">
           <span class="eyebrow">01 · DEMO INTERAKTIF</span>
           <h2>Uji Deteksi Gerakan Secara Langsung</h2>
-          <p>Pilih mode upload gambar, video, atau kamera webcam real-time untuk mencoba model YOLO11.</p>
+          <p>Pilih mode upload gambar, video, atau webcam real-time.</p>
         </div>
 
         <div class="glass-panel">
@@ -117,7 +117,7 @@
               <button class="seg-btn" data-tab="webcam">🎥 Webcam Real-Time</button>
             </div>
 
-            <div class="demo-settings">
+            <div class="demo-settings" id="globalDemoSettings">
               <label class="control-inline">
                 <span>Model</span>
                 <select id="modelSelect" class="select-input"></select>
@@ -201,6 +201,7 @@
                 <div class="webcam-hud">
                   <span id="camStatus" class="pill pill-subtle">Kamera Mati</span>
                   <span id="camFps" class="pill pill-emerald hidden">0 FPS</span>
+                  <span id="camTrackMode" class="pill pill-cyan hidden">Stabil</span>
                 </div>
                 <div id="camPlaceholder" class="webcam-placeholder">
                   <div class="dropzone-icon">🎥</div>
@@ -212,13 +213,22 @@
                   <button id="btnStartCam" class="btn btn-primary">▶ Mulai Kamera</button>
                   <button id="btnStopCam" class="btn btn-danger hidden">■ Hentikan</button>
                 </div>
+                <div class="webcam-toggles">
+                  <label class="toggle-chip" title="Menahan kotak dengan hysteresis + smoothing agar tidak kedip saat gerakan transisi">
+                    <input type="checkbox" id="chkAntiFlicker" checked />
+                    <span>Anti-Kedip</span>
+                  </label>
+                  <label class="toggle-chip" title="Balik kamera secara horizontal seperti cermin tanpa membalik teks label">
+                    <input type="checkbox" id="chkMirrorCam" />
+                    <span>Mirror</span>
+                  </label>
+                </div>
                 <div id="camLiveLabel" class="live-detected">Menunggu deteksi...</div>
               </div>
             </div>
           </div>
-        </div>
-      </div>
-    </section>
+
+          
 
     <!-- SECTION 2: TRAINING CURVES & OVERFITTING ANALYSIS -->
     <section id="training" class="section">
@@ -288,6 +298,45 @@
             <div class="chart-box" id="metricsChart"></div>
           </div>
         </div>
+
+        <!-- Overlay Loss 2 Skenario -->
+        <div class="glass-panel chart-card overlay-panel">
+          <div class="chart-header">
+            <div>
+              <h3>Overlay Perbandingan Loss 2 Skenario</h3>
+              <p>Bandingkan kurva <em>loss</em> dua skenario eksperimen langsung dalam 1 grafik (mendukung panjang epoch berbeda seperti 50 vs 100).</p>
+            </div>
+            <div class="overlay-controls">
+              <label class="control-inline">
+                <span>Skenario A</span>
+                <select id="ovScenarioA" class="select-input"></select>
+              </label>
+              <label class="control-inline">
+                <span>Skenario B</span>
+                <select id="ovScenarioB" class="select-input"></select>
+              </label>
+            </div>
+          </div>
+
+          <div class="overlay-chips-row">
+            <div class="chip-group" id="ovLossChips">
+              <button class="chip active" data-loss="total">Total</button>
+              <button class="chip" data-loss="box">Box</button>
+              <button class="chip" data-loss="cls">Cls</button>
+              <button class="chip" data-loss="dfl">DFL</button>
+            </div>
+            <div class="chip-group" id="ovModeChips">
+              <button class="chip active" data-mode="val">Val Loss</button>
+              <button class="chip" data-mode="train">Train Loss</button>
+              <button class="chip" data-mode="both">Train + Val</button>
+            </div>
+          </div>
+
+          <div id="ovNotice" class="inline-notice hidden"></div>
+          <div id="ovLegend" class="chart-legend"></div>
+          <div class="chart-box" id="overlayLossChart"></div>
+          <div id="ovSummary" class="ov-summary"></div>
+        </div>
       </div>
     </section>
 
@@ -318,6 +367,31 @@
           </div>
         </div>
 
+
+                <!-- Tabel Perbandingan Kelas: Push-Up vs Squat -->
+        <div class="glass-panel table-panel">
+          <div class="chart-header">
+            <div>
+              <h3>Tabel Perbandingan Kelas: Push-Up vs Squat</h3>
+              <p>Perbandingan langsung metrik pengujian antar kedua kelas gerakan beserta selisihnya.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table data-table-neutral" id="classCompareTable">
+              <thead>
+                <tr>
+                  <th>Metrik</th>
+                  <th>Push-Up</th>
+                  <th>Squat</th>
+                  <th>Selisih / Unggul</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+
         <!-- Official Ultralytics Curve Gallery -->
         <div class="glass-panel gallery-panel">
           <div class="chart-header">
@@ -329,12 +403,38 @@
           <div id="plotGallery" class="plot-gallery"></div>
         </div>
 
-        <!-- Scenario Comparison Table -->
+        <!-- Scenario Bar Chart: Akurasi vs FPS -->
+        <div class="glass-panel chart-card bar-panel">
+          <div class="chart-header">
+            <div>
+              <h3>Grafik Perbandingan Skenario (Akurasi vs FPS)</h3>
+              <p>Sumbu kiri menunjukkan metrik akurasi (%), sumbu kanan menunjukkan kecepatan pemrosesan (FPS).</p>
+            </div>
+            <div class="overlay-chips-row" style="margin:0;">
+              <div class="chip-group" id="barAccChips">
+                <button class="chip active" data-acc="map50">mAP@0.5</button>
+                <button class="chip" data-acc="map50_95">mAP@0.5:0.95</button>
+                <button class="chip" data-acc="f1">F1-Score</button>
+                <button class="chip" data-acc="precision">Precision</button>
+                <button class="chip" data-acc="recall">Recall</button>
+              </div>
+              <div class="chip-group" id="barSpeedChips">
+                <button class="chip active" data-speed="fps_gpu">FPS GPU</button>
+                <button class="chip" data-speed="fps_cpu">FPS CPU</button>
+              </div>
+            </div>
+          </div>
+          <div id="barNote" class="inline-notice hidden"></div>
+          <div id="barLegend" class="chart-legend"></div>
+          <div class="chart-box" id="scenarioBarChart"></div>
+        </div>
+
+                <!-- Scenario Comparison Table -->
         <div class="glass-panel table-panel">
           <div class="chart-header">
             <div>
               <h3>Perbandingan Skenario Eksperimen</h3>
-              <p>Otomatis bertambah setiap kali kamu melatih skenario baru (YOLO11s, 50/100 epoch, tanpa primer, tanpa augmentasi)</p>
+              <p>Otomatis terisi setiap kali skenario baru (YOLO11s, 50 epoch, tanpa primer, tanpa augmentasi) selesai dilatih dan dievaluasi.</p>
             </div>
           </div>
           <div class="table-scroll">
@@ -342,6 +442,7 @@
               <thead>
                 <tr>
                   <th>Skenario</th>
+                  <th>Status</th>
                   <th>Precision</th>
                   <th>Recall</th>
                   <th>F1-Score</th>
@@ -356,8 +457,41 @@
             </table>
           </div>
         </div>
-      </div>
-    </section>
+
+        <!-- Tabel Perbandingan Langsung 2 Skenario (A vs B) -->
+        <div class="glass-panel table-panel table-panel-spaced">
+          <div class="chart-header">
+            <div>
+              <h3>Perbandingan Langsung 2 Skenario (A vs B)</h3>
+              <p>Bandingkan metrik evaluasi test set dan ringkasan training dua skenario sekaligus beserta selisihnya.</p>
+            </div>
+            <div class="overlay-controls">
+              <label class="control-inline">
+                <span>Skenario A</span>
+                <select id="abSelectA" class="select-input"></select>
+              </label>
+              <label class="control-inline">
+                <span>Skenario B</span>
+                <select id="abSelectB" class="select-input"></select>
+              </label>
+            </div>
+          </div>
+          <div id="abNotice" class="inline-notice hidden"></div>
+          <div class="table-scroll">
+            <table class="data-table data-table-neutral" id="abCompareTable">
+              <thead>
+                <tr>
+                  <th>Metrik</th>
+                  <th id="abHeadA">Skenario A</th>
+                  <th id="abHeadB">Skenario B</th>
+                  <th>Selisih (B − A)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
 
     <!-- SECTION 4: DATASET SUMMARY -->
     <section id="dataset" class="section">
