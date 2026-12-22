@@ -125,25 +125,29 @@ def analyze_fit(rows: list[dict]) -> dict:
 
     if best_map50 < 0.65 and tr_late > 2.2:
         status = "underfitting"
-        title = "Indikasi Underfitting"
+        title = "Underfitting (Kurang Belajar)"
         detail = (
-            f"Loss training ({tr_late:.2f}) dan validasi ({va_late:.2f}) masih cukup tinggi "
-            f"dengan mAP@0.5 terbaik {best_map50 * 100:.1f}%. Tambah epoch atau variasi dataset."
+            f"Train loss ({tr_late:.2f}) dan validation loss ({va_late:.2f}) sama-sama masih tinggi "
+            f"dengan mAP@0.5 terbaik hanya {best_map50 * 100:.1f}%. Model belum cukup menangkap pola gerakan."
         )
-    elif (val_rebound > 0.25 and min_va_idx < n - tail) or (gap_ratio > 0.65 and va_late > va_early):
+    elif (
+        (val_rebound > 0.25 and min_va_idx < n - tail)
+        or (gap_ratio > 0.50 and (va_late - tr_late) > 0.60)
+    ):
         status = "overfitting"
-        title = "Indikasi Overfitting"
+        title = "Overfitting (Terlalu Menghafal)"
+        ratio = va_late / max(tr_late, 1e-6)
         detail = (
-            f"Train loss terus turun ({tr_early:.2f} -> {tr_late:.2f}), namun validation loss "
-            f"sempat naik kembali setelah epoch {rows[min_va_idx]['epoch']}. "
-            f"Gunakan bobot best.pt di epoch {best_epoch} (mAP@0.5:0.95 = {best_map95 * 100:.1f}%)."
+            f"Train loss turun sangat rendah ({tr_late:.2f}), tetapi validation loss jauh lebih tinggi "
+            f"({va_late:.2f}, {ratio:.1f}× lipat dari train loss). Model terlalu menghafal data latih "
+            f"sehingga kemampuan generalisasi di data baru menurun (mAP@0.5:0.95 = {best_map95 * 100:.1f}%)."
         )
     else:
         status = "good_fit"
         title = "Good Fit (Training Optimal)"
         detail = (
             f"Train loss ({tr_early:.2f} -> {tr_late:.2f}) dan validation loss "
-            f"({va_early:.2f} -> {va_late:.2f}) sama-sama turun stabil tanpa lonjakan overfitting. "
+            f"({va_early:.2f} -> {va_late:.2f}) sama-sama turun stabil dan rapat tanpa lonjakan overfitting. "
             f"Performa terbaik tercapai di epoch {best_epoch} dengan mAP@0.5 = {best_map50 * 100:.1f}% "
             f"dan mAP@0.5:0.95 = {best_map95 * 100:.1f}%."
         )
@@ -212,6 +216,25 @@ def api_overview():
     stats_path = RESULTS_DIR / "dataset_stats_final.json"
     dataset_stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.exists() else None
 
+    dataset_stats_map = {}
+    if dataset_stats:
+        dataset_stats_map["final"] = dataset_stats
+        np_path = RESULTS_DIR / "dataset_stats_final_noprimer.json"
+        if np_path.exists():
+            dataset_stats_map["final_noprimer"] = json.loads(np_path.read_text(encoding="utf-8"))
+        # Stats untuk subset 'final_small' (120 train: 60 pushup + 60 squat, val & test tetap dari 'final')
+        dataset_stats_map["final_small"] = {
+            "name": "final_small",
+            "classes": dataset_stats.get("classes", ["pushup", "squat"]),
+            "per_split": {
+                "train": {"images": 120, "background": 0, "pushup": 60, "squat": 60},
+                "val": dataset_stats["per_split"]["val"],
+                "test": dataset_stats["per_split"]["test"],
+            },
+            "per_source": {"subset_train": {"images": 120, "pushup": 60, "squat": 60}},
+            "per_angle": {},
+        }
+
     train_scenarios = sorted(
         p.name for p in RUNS_DIR.glob("*") if (p / "results.csv").exists()
     ) if RUNS_DIR.exists() else []
@@ -239,7 +262,22 @@ def api_overview():
         "eval_summary": eval_summary,
         "eval_plots": eval_plots,
         "dataset_stats": dataset_stats,
+        "dataset_stats_map": dataset_stats_map,
     })
+
+
+@app.route("/api/training/all")
+def api_training_all():
+    """Kembalikan ringkasan analisis & kurva semua skenario untuk tampilan perbandingan."""
+    if not RUNS_DIR.exists():
+        return jsonify([])
+    items = []
+    for p in sorted(RUNS_DIR.glob("*")):
+        if (p / "results.csv").exists():
+            d = read_training_csv(p.name)
+            if d:
+                items.append(d)
+    return jsonify(items)
 
 
 @app.route("/api/training/<scenario>")
@@ -248,6 +286,39 @@ def api_training(scenario: str):
     if data is None:
         return jsonify({"error": f"Data training '{scenario}' tidak ditemukan."}), 404
     return jsonify(data)
+
+
+@app.route("/api/predict/compare", methods=["POST"])
+def api_predict_compare():
+    """Uji 1 gambar dengan 2 model berbeda secara berdampingan (Model A vs Model B)."""
+    if "file" not in request.files:
+        return jsonify({"error": "File gambar belum dipilih."}), 400
+    raw = request.files["file"].read()
+    arr = np.frombuffer(raw, np.uint8)
+    frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({"error": "File bukan gambar yang valid."}), 400
+
+    conf = float(request.form.get("conf", 0.5))
+    model_a = request.form.get("model_a")
+    model_b = request.form.get("model_b")
+
+    def run_single(mname):
+        sel, mdl = load_model(mname)
+        t0 = time.perf_counter()
+        res = mdl.predict(frame, conf=conf, device=DEVICE, verbose=False)[0]
+        ms = (time.perf_counter() - t0) * 1000
+        ann, dets = draw_detections(frame, res)
+        ok, buf = cv2.imencode(".jpg", ann, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+        b64 = base64.b64encode(buf.tobytes()).decode("ascii") if ok else ""
+        return {
+            "model": sel,
+            "inference_ms": round(ms, 1),
+            "detections": dets,
+            "image_base64": f"data:image/jpeg;base64,{b64}",
+        }
+
+    return jsonify({"left": run_single(model_a), "right": run_single(model_b)})
 
 
 @app.route("/api/predict/image", methods=["POST"])

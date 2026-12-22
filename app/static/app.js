@@ -9,6 +9,7 @@ const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 let STATE = {
   overview: null,
   training: null,
+  allTrainings: [],
   lossType: "total",
   camStream: null,
   camRunning: false,
@@ -21,17 +22,26 @@ async function init() {
   bindImageUpload();
   bindVideoUpload();
   bindWebcam();
+  bindCompareUpload();
   bindLightbox();
   bindLossChips();
 
   try {
-    const res = await fetch("/api/overview");
-    STATE.overview = await res.json();
+    const [ovRes, allRes] = await Promise.all([
+      fetch("/api/overview"),
+      fetch("/api/training/all"),
+    ]);
+    STATE.overview = await ovRes.json();
+    STATE.allTrainings = allRes.ok ? await allRes.json() : [];
+
     renderOverview(STATE.overview);
+    renderFitCompareCards(STATE.allTrainings);
+    renderOverlayCharts(STATE.allTrainings);
 
     const scenarios = STATE.overview.train_scenarios || [];
-    if (scenarios.length) {
-      await loadTraining(scenarios[0]);
+    const defaultSc = scenarios.includes("s1_yolo11n") ? "s1_yolo11n" : scenarios[0];
+    if (defaultSc) {
+      await selectScenario(defaultSc);
     }
   } catch (err) {
     console.error("Gagal memuat overview:", err);
@@ -44,38 +54,74 @@ function renderOverview(data) {
   devBadge.textContent = data.cuda ? `GPU · ${data.device}` : "Mode CPU";
   if (data.cuda) devBadge.className = "pill pill-emerald";
 
-  // Model selector
-  const modelSel = $("#modelSelect");
-  modelSel.innerHTML = (data.models || [])
-    .map((m) => `<option value="${m}">${m}</option>`)
-    .join("") || `<option value="">Belum ada model</option>`;
+  // Model selector (+ Compare dropdowns)
+  const models = data.models || [];
+  const optsHtml = models.map((m) => `<option value="${m}">${m}</option>`).join("") || `<option value="">Belum ada model</option>`;
+  $("#modelSelect").innerHTML = optsHtml;
+  if (models.includes("s1_yolo11n")) $("#modelSelect").value = "s1_yolo11n";
+  $("#modelSelect").onchange = () => {
+    if ((data.train_scenarios || []).includes($("#modelSelect").value)) {
+      selectScenario($("#modelSelect").value);
+    }
+  };
+
+  $("#cmpModelA").innerHTML = optsHtml;
+  $("#cmpModelB").innerHTML = optsHtml;
+  if (models.includes("exp_overfitting")) $("#cmpModelA").value = "exp_overfitting";
+  else if (models.includes("exp_underfitting")) $("#cmpModelA").value = "exp_underfitting";
+  if (models.includes("s1_yolo11n")) $("#cmpModelB").value = "s1_yolo11n";
+  else if (models.length > 1) $("#cmpModelB").value = models[1];
 
   // Training scenario selector
   const scSel = $("#trainScenarioSelect");
   scSel.innerHTML = (data.train_scenarios || [])
     .map((s) => `<option value="${s}">${s}</option>`)
     .join("");
-  scSel.onchange = () => {
-    loadTraining(scSel.value);
-    renderEvalForScenario(scSel.value);
-  };
+  scSel.onchange = () => selectScenario(scSel.value);
 
-  // Hero KPIs & Evaluation
+  // Comparison bar chart & table
   const evals = data.eval_summary || [];
   if (evals.length) {
-    const best = [...evals].sort((a, b) => b.map50_95 - a.map50_95)[0];
-    $("#kpiMap50").textContent = pct(best.map50);
-    $("#kpiPrecision").textContent = pct(best.precision);
-    $("#kpiRecall").textContent = pct(best.recall);
-    $("#kpiFps").textContent = best.fps_gpu ? `${best.fps_gpu} FPS` : `${best.fps_cpu || "—"} FPS`;
-
-    renderEvalForScenario(best.scenario);
+    renderScenarioBarChart(evals);
     renderComparisonTable(evals);
   }
 
   if (data.dataset_stats) {
     renderDataset(data.dataset_stats);
   }
+}
+
+async function selectScenario(scenario) {
+  if (!scenario) return;
+  if ($("#trainScenarioSelect").value !== scenario) $("#trainScenarioSelect").value = scenario;
+  if ((STATE.overview?.models || []).includes(scenario)) $("#modelSelect").value = scenario;
+
+  updateHeroKpis(scenario);
+  renderEvalForScenario(scenario);
+  await loadTraining(scenario);
+
+  // Sinkronkan Ringkasan Dataset sesuai dataset yang dipakai skenario ini
+  const dsName = STATE.training?.meta?.data || "final";
+  const dsMap = STATE.overview?.dataset_stats_map || {};
+  const dsStats = dsMap[dsName] || STATE.overview?.dataset_stats;
+  if (dsStats) renderDataset(dsStats, scenario);
+
+  // Sorot baris aktif di tabel perbandingan
+  $$("#comparisonTable tbody tr").forEach((tr) => {
+    tr.style.background = tr.dataset.scenario === scenario ? "rgba(56, 189, 248, 0.12)" : "";
+  });
+}
+
+function updateHeroKpis(scenario) {
+  const evals = STATE.overview?.eval_summary || [];
+  const item = evals.find((e) => e.scenario === scenario) || evals[0];
+  if (!item) return;
+  $("#kpiMap50").textContent = pct(item.map50);
+  $("#kpiPrecision").textContent = pct(item.precision);
+  $("#kpiRecall").textContent = pct(item.recall);
+  $("#kpiFps").textContent = item.fps_gpu ? `${item.fps_gpu} FPS` : `${item.fps_cpu || "—"} FPS`;
+  const firstLbl = $("#heroKpis .kpi-card .kpi-label");
+  if (firstLbl) firstLbl.textContent = `mAP@0.5 (${item.scenario})`;
 }
 
 // ------------------------------------------------------------------ Training & Overfitting
@@ -86,6 +132,110 @@ async function loadTraining(scenario) {
   renderFitBanner(STATE.training.analysis);
   renderLossChart();
   renderMetricsChart();
+  $$("#fitCompareCards .fit-card").forEach((c) => {
+    c.classList.toggle("active-card", c.dataset.scenario === scenario);
+  });
+}
+
+function statusMeta(status) {
+  if (status === "underfitting") return { label: "Underfitting", cls: "fit-pill-under", color: "#f43f5e", order: 0 };
+  if (status === "good_fit") return { label: "Good Fit", cls: "fit-pill-good", color: "#10b981", order: 1 };
+  if (status === "overfitting") return { label: "Overfitting", cls: "fit-pill-over", color: "#f59e0b", order: 2 };
+  return { label: status, cls: "fit-pill-good", color: "#38bdf8", order: 3 };
+}
+
+function renderFitCompareCards(items) {
+  const wrap = $("#fitCompareCards");
+  if (!items || items.length < 2) {
+    wrap.innerHTML = "";
+    return;
+  }
+  const sorted = [...items].sort((a, b) => statusMeta(a.analysis.status).order - statusMeta(b.analysis.status).order);
+  wrap.innerHTML = sorted.map((it) => {
+    const a = it.analysis;
+    const sm = statusMeta(a.status);
+    const gap = (a.final_val_loss - a.final_train_loss).toFixed(2);
+    return `
+      <div class="fit-card" data-scenario="${it.scenario}">
+        <div class="fit-card-top">
+          <span class="fit-card-name">${it.scenario}</span>
+          <span class="fit-pill ${sm.cls}">${sm.label}</span>
+        </div>
+        <div class="muted" style="font-size:0.8rem">${it.meta?.desc || ""}</div>
+        <div class="fit-card-stats">
+          <div class="fit-card-stat"><span>Train Loss</span><strong>${a.final_train_loss.toFixed(2)}</strong></div>
+          <div class="fit-card-stat"><span>Val Loss</span><strong>${a.final_val_loss.toFixed(2)}</strong></div>
+          <div class="fit-card-stat"><span>mAP50-95</span><strong>${pct(a.best_map50_95)}</strong></div>
+        </div>
+        <div class="muted" style="font-size:0.75rem;margin-top:8px">Gap Val-Train: <strong>${gap > 0 ? "+" + gap : gap}</strong> · ${a.total_epochs} epoch · klik untuk detail</div>
+      </div>
+    `;
+  }).join("");
+
+  $$("#fitCompareCards .fit-card").forEach((card) => {
+    card.addEventListener("click", () => selectScenario(card.dataset.scenario));
+  });
+}
+
+function renderOverlayCharts(items) {
+  if (!items || !items.length) return;
+  const sorted = [...items].sort((a, b) => statusMeta(a.analysis.status).order - statusMeta(b.analysis.status).order);
+  renderMultiScenarioChart("#overlayLossChart", sorted, "val_total", { yFmt: (v) => v.toFixed(1) });
+  renderMultiScenarioChart("#overlayMapChart", sorted, "map50_95", { yMin: 0, yMax: 1.05, yFmt: (v) => `${Math.round(v * 100)}%` });
+}
+
+function renderMultiScenarioChart(selector, items, field, opts = {}) {
+  const container = $(selector);
+  const W = 560, H = 290;
+  const pad = { top: 28, right: 18, bottom: 38, left: 48 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  const xMax = Math.max(5, ...items.flatMap((it) => it.epochs.map((e) => e.epoch)));
+  const allY = items.flatMap((it) => it.epochs.map((e) => e[field]));
+  const yMin = opts.yMin != null ? opts.yMin : 0;
+  const rawMax = Math.max(...allY);
+  // Batasi lonjakan awal epoch 1 agar kurva akhir tetap jelas terlihat
+  const p95 = [...allY].sort((a, b) => a - b)[Math.floor(allY.length * 0.94)] || rawMax;
+  const yMax = opts.yMax != null ? opts.yMax : Math.min(rawMax, p95 * 1.45) * 1.08;
+  const ySpan = Math.max(yMax - yMin, 1e-6);
+
+  const sx = (x) => pad.left + ((x - 1) / Math.max(xMax - 1, 1)) * plotW;
+  const sy = (y) => pad.top + plotH - ((Math.min(y, yMax) - yMin) / ySpan) * plotH;
+
+  let grid = "";
+  for (let i = 0; i <= 5; i++) {
+    const v = yMin + (ySpan * i) / 5;
+    const y = sy(v);
+    grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="rgba(148,163,184,0.12)" />`;
+    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="JetBrains Mono, monospace">${opts.yFmt ? opts.yFmt(v) : v.toFixed(2)}</text>`;
+  }
+  for (let i = 0; i <= 5; i++) {
+    const ep = Math.max(1, Math.round(1 + ((xMax - 1) * i) / 5));
+    grid += `<text x="${sx(ep)}" y="${H - 12}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono, monospace">Ep ${ep}</text>`;
+  }
+
+  const fallbackColors = ["#f43f5e", "#10b981", "#f59e0b", "#38bdf8", "#a78bfa"];
+  const paths = items.map((it, idx) => {
+    const sm = statusMeta(it.analysis.status);
+    const color = sm.color || fallbackColors[idx % fallbackColors.length];
+    const d = it.epochs.map((e, i) => `${i === 0 ? "M" : "L"}${sx(e.epoch).toFixed(1)},${sy(e[field]).toFixed(1)}`).join(" ");
+    const last = it.epochs[it.epochs.length - 1];
+    const dot = last ? `<circle cx="${sx(last.epoch).toFixed(1)}" cy="${sy(last[field]).toFixed(1)}" r="4" fill="${color}" />` : "";
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>${dot}`;
+  }).join("");
+
+  const legend = items.map((it, i) => {
+    const sm = statusMeta(it.analysis.status);
+    return `
+      <g transform="translate(${pad.left + i * 168}, 12)">
+        <rect width="10" height="10" rx="3" fill="${sm.color}" y="-8"/>
+        <text x="15" y="0" fill="#cbd5e1" font-size="10" font-weight="600">${it.scenario} (${sm.label})</text>
+      </g>
+    `;
+  }).join("");
+
+  container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${legend}${grid}${paths}</svg>`;
 }
 
 function renderFitBanner(a) {
@@ -328,10 +478,67 @@ function renderEvalForScenario(scenario) {
   });
 }
 
+function renderScenarioBarChart(evals) {
+  const container = $("#scenarioBarChart");
+  if (!evals || !evals.length) return;
+  const sorted = [...evals].sort((a, b) => b.map50_95 - a.map50_95);
+
+  const W = 920, H = 240;
+  const pad = { top: 30, right: 20, bottom: 38, left: 46 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+  const sy = (v) => pad.top + plotH - v * plotH;
+
+  const metrics = [
+    { key: "precision", label: "Precision", color: "#a78bfa" },
+    { key: "recall", label: "Recall", color: "#f472b6" },
+    { key: "map50", label: "mAP@0.5", color: "#10b981" },
+    { key: "map50_95", label: "mAP@0.5:0.95", color: "#38bdf8" },
+  ];
+
+  let grid = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = i * 0.25;
+    const y = sy(v);
+    grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="rgba(148,163,184,0.12)" />`;
+    grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="JetBrains Mono, monospace">${Math.round(v * 100)}%</text>`;
+  }
+
+  const groupW = plotW / sorted.length;
+  const barW = Math.min(34, (groupW * 0.72) / metrics.length);
+  const totalBarsW = barW * metrics.length + (metrics.length - 1) * 5;
+
+  let bars = "";
+  sorted.forEach((e, gi) => {
+    const startX = pad.left + gi * groupW + (groupW - totalBarsW) / 2;
+    metrics.forEach((m, mi) => {
+      const val = e[m.key] || 0;
+      const x = startX + mi * (barW + 5);
+      const y = sy(val);
+      const h = Math.max(2, pad.top + plotH - y);
+      bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="${m.color}"/>`;
+      bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">${(val * 100).toFixed(0)}%</text>`;
+    });
+    const cx = pad.left + gi * groupW + groupW / 2;
+    bars += `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">${e.scenario}</text>`;
+  });
+
+  const legend = metrics.map((m, i) => `
+    <g transform="translate(${pad.left + i * 130}, 14)">
+      <rect width="10" height="10" rx="3" fill="${m.color}" y="-8"/>
+      <text x="15" y="0" fill="#cbd5e1" font-size="10.5" font-weight="600">${m.label}</text>
+    </g>
+  `).join("");
+
+  container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${legend}${grid}${bars}</svg>`;
+}
+
 function renderComparisonTable(evals) {
-  $("#comparisonTable tbody").innerHTML = evals.map((e) => `
-    <tr>
-      <td>${e.scenario}</td>
+  const sorted = [...evals].sort((a, b) => b.map50_95 - a.map50_95);
+  const bestName = sorted[0]?.scenario;
+  $("#comparisonTable tbody").innerHTML = sorted.map((e) => `
+    <tr data-scenario="${e.scenario}" style="cursor:pointer">
+      <td>${e.scenario}${e.scenario === bestName ? '<span class="best-badge">🏆 Terbaik</span>' : ""}</td>
       <td>${pct(e.precision)}</td>
       <td>${pct(e.recall)}</td>
       <td>${pct(e.f1)}</td>
@@ -342,10 +549,13 @@ function renderComparisonTable(evals) {
       <td>${e.fps_cpu ? `${e.fps_cpu} FPS` : "—"}</td>
     </tr>
   `).join("");
+  $$("#comparisonTable tbody tr").forEach((tr) => {
+    tr.addEventListener("click", () => selectScenario(tr.dataset.scenario));
+  });
 }
 
 // ------------------------------------------------------------------ Dataset
-function renderDataset(stats) {
+function renderDataset(stats, scenarioName = "") {
   const splits = ["train", "val", "test"];
   const splitData = splits.map((s) => ({
     name: s.toUpperCase(),
@@ -396,11 +606,18 @@ function renderDataset(stats) {
     .map(([k, v]) => `${k}: ${v.images}`)
     .join(" · ");
 
+  const trN = stats.per_split?.train?.images || 0;
+  const vaN = stats.per_split?.val?.images || 0;
+  const teN = stats.per_split?.test?.images || 0;
+  const ratioLabel = stats.name === "final_small"
+    ? "Subset Kecil"
+    : `${Math.round((trN / Math.max(totalImages, 1)) * 100)} / ${Math.round((vaN / Math.max(totalImages, 1)) * 100)} / ${Math.round((teN / Math.max(totalImages, 1)) * 100)}`;
+
   $("#datasetSummaryCards").innerHTML = `
-    <div class="ds-card"><span>Total Gambar</span><strong>${totalImages}</strong><small>${sources || "Dataset final"}</small></div>
+    <div class="ds-card"><span>Total Gambar (${stats.name})</span><strong>${totalImages}</strong><small>${scenarioName ? `Skenario: ${scenarioName} · ` : ""}${sources || "Dataset final"}</small></div>
     <div class="ds-card"><span>Kelas Push-Up</span><strong style="color:#10b981">${totalPush}</strong><small>${((totalPush / Math.max(totalPush + totalSquat, 1)) * 100).toFixed(1)}% dari total label</small></div>
     <div class="ds-card"><span>Kelas Squat</span><strong style="color:#38bdf8">${totalSquat}</strong><small>${((totalSquat / Math.max(totalPush + totalSquat, 1)) * 100).toFixed(1)}% dari total label</small></div>
-    <div class="ds-card"><span>Rasio Split</span><strong>70 / 20 / 10</strong><small>Train ${stats.per_split?.train?.images || 0} · Val ${stats.per_split?.val?.images || 0} · Test ${stats.per_split?.test?.images || 0}</small></div>
+    <div class="ds-card"><span>Rasio Split</span><strong>${ratioLabel}</strong><small>Train ${trN} · Val ${vaN} · Test ${teN}</small></div>
   `;
 }
 
@@ -681,6 +898,66 @@ async function runWebcamLoop() {
     } catch {
       await new Promise((r) => setTimeout(r, 200));
     }
+  }
+}
+
+// ------------------------------------------------------------------ Compare 2 Models
+function bindCompareUpload() {
+  const drop = $("#cmpDropzone");
+  const input = $("#cmpInput");
+  if (!drop || !input) return;
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("dragover");
+    if (e.dataTransfer.files[0]) predictCompare(e.dataTransfer.files[0]);
+  });
+  input.addEventListener("change", () => {
+    if (input.files[0]) predictCompare(input.files[0]);
+  });
+}
+
+async function predictCompare(file) {
+  $("#cmpLoading").classList.remove("hidden");
+  $("#cmpResultWrap").classList.add("hidden");
+
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("conf", $("#confSlider").value);
+  fd.append("model_a", $("#cmpModelA").value);
+  fd.append("model_b", $("#cmpModelB").value);
+
+  const fmtList = (dets) => dets.length
+    ? dets.map((d) => `
+        <div class="det-item">
+          <span class="det-badge ${d.label === "pushup" ? "det-pushup" : "det-squat"}">${d.label}</span>
+          <span class="det-conf">${(d.confidence * 100).toFixed(1)}%</span>
+        </div>
+      `).join("")
+    : `<div class="det-item"><span class="muted">Tidak ada gerakan terdeteksi</span></div>`;
+
+  try {
+    const res = await fetch("/api/predict/compare", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Gagal membandingkan model.");
+
+    $("#cmpTitleA").textContent = data.left.model;
+    $("#cmpSpeedA").textContent = `${data.left.inference_ms} ms`;
+    $("#cmpImgA").src = data.left.image_base64;
+    $("#cmpDetA").innerHTML = fmtList(data.left.detections);
+
+    $("#cmpTitleB").textContent = data.right.model;
+    $("#cmpSpeedB").textContent = `${data.right.inference_ms} ms`;
+    $("#cmpImgB").src = data.right.image_base64;
+    $("#cmpDetB").innerHTML = fmtList(data.right.detections);
+
+    $("#cmpResultWrap").classList.remove("hidden");
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    $("#cmpLoading").classList.add("hidden");
   }
 }
 

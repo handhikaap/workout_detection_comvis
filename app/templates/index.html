@@ -115,6 +115,7 @@
               <button class="seg-btn active" data-tab="image">📷 Upload Gambar</button>
               <button class="seg-btn" data-tab="video">🎬 Upload Video</button>
               <button class="seg-btn" data-tab="webcam">🎥 Webcam Real-Time</button>
+              <button class="seg-btn" data-tab="compare">⚖️ Bandingkan 2 Model</button>
             </div>
 
             <div class="demo-settings">
@@ -216,6 +217,52 @@
               </div>
             </div>
           </div>
+
+          <!-- TAB: COMPARE 2 MODELS -->
+          <div class="tab-panel" id="tab-compare">
+            <div class="compare-picker">
+              <label class="control-inline">
+                <span>Model Kiri (A)</span>
+                <select id="cmpModelA" class="select-input"></select>
+              </label>
+              <span class="vs-badge">VS</span>
+              <label class="control-inline">
+                <span>Model Kanan (B)</span>
+                <select id="cmpModelB" class="select-input"></select>
+              </label>
+            </div>
+
+            <div class="dropzone" id="cmpDropzone">
+              <input type="file" id="cmpInput" accept="image/*" hidden />
+              <div class="dropzone-icon">⚖️</div>
+              <p class="dropzone-title">Upload 1 gambar untuk <span>diadu di kedua model sekaligus</span></p>
+              <p class="dropzone-hint">Contoh: bandingkan Underfitting / Overfitting vs Good Fit pada foto yang sama</p>
+            </div>
+
+            <div id="cmpLoading" class="loading-bar hidden">
+              <div class="spinner"></div>
+              <span>Menjalankan inferensi kedua model secara bersamaan...</span>
+            </div>
+
+            <div id="cmpResultWrap" class="compare-grid hidden">
+              <div class="compare-col">
+                <div class="result-header">
+                  <h3 id="cmpTitleA">Model A</h3>
+                  <span id="cmpSpeedA" class="pill pill-cyan">0 ms</span>
+                </div>
+                <div class="result-media"><img id="cmpImgA" alt="Hasil Model A" /></div>
+                <div id="cmpDetA" class="det-list" style="margin-top:12px;margin-bottom:0"></div>
+              </div>
+              <div class="compare-col">
+                <div class="result-header">
+                  <h3 id="cmpTitleB">Model B</h3>
+                  <span id="cmpSpeedB" class="pill pill-emerald">0 ms</span>
+                </div>
+                <div class="result-media"><img id="cmpImgB" alt="Hasil Model B" /></div>
+                <div id="cmpDetB" class="det-list" style="margin-top:12px;margin-bottom:0"></div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -234,6 +281,9 @@
             <select id="trainScenarioSelect" class="select-input"></select>
           </label>
         </div>
+
+        <!-- Side-by-Side Fit Comparison Cards (Underfitting vs Good Fit vs Overfitting) -->
+        <div id="fitCompareCards" class="fit-compare-grid"></div>
 
         <!-- Automatic Fit Status Banner -->
         <div id="fitBanner" class="fit-banner fit-good">
@@ -288,6 +338,28 @@
             <div class="chart-box" id="metricsChart"></div>
           </div>
         </div>
+
+        <!-- Multi-Scenario Overlay Comparison Charts -->
+        <div class="charts-grid" style="margin-top: 20px;">
+          <div class="glass-panel chart-card">
+            <div class="chart-header">
+              <div>
+                <h3>Overlay Validation Loss (Semua Skenario)</h3>
+                <p>Perbandingan langsung kestabilan belajar: Good Fit paling rendah &amp; stabil</p>
+              </div>
+            </div>
+            <div class="chart-box" id="overlayLossChart"></div>
+          </div>
+          <div class="glass-panel chart-card">
+            <div class="chart-header">
+              <div>
+                <h3>Overlay mAP@0.5:0.95 (Semua Skenario)</h3>
+                <p>Perbandingan lonjakan akurasi validasi antar skenario dari epoch ke epoch</p>
+              </div>
+            </div>
+            <div class="chart-box" id="overlayMapChart"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -329,14 +401,15 @@
           <div id="plotGallery" class="plot-gallery"></div>
         </div>
 
-        <!-- Scenario Comparison Table -->
+        <!-- Scenario Comparison Table & Bar Chart -->
         <div class="glass-panel table-panel">
           <div class="chart-header">
             <div>
               <h3>Perbandingan Skenario Eksperimen</h3>
-              <p>Otomatis bertambah setiap kali kamu melatih skenario baru (YOLO11s, 50/100 epoch, tanpa primer, tanpa augmentasi)</p>
+              <p>Grafik batang &amp; tabel perbandingan Precision, Recall, mAP@0.5, mAP@0.5:0.95, serta FPS antar model</p>
             </div>
           </div>
+          <div id="scenarioBarChart" class="chart-box chart-box-sm" style="margin-bottom: 18px;"></div>
           <div class="table-scroll">
             <table class="data-table" id="comparisonTable">
               <thead>
