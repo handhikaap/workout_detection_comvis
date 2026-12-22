@@ -72,12 +72,19 @@ function renderOverview(data) {
   if (models.includes("s1_yolo11n")) $("#cmpModelB").value = "s1_yolo11n";
   else if (models.length > 1) $("#cmpModelB").value = models[1];
 
-  // Training scenario selector
-  const scSel = $("#trainScenarioSelect");
-  scSel.innerHTML = (data.train_scenarios || [])
+  // Training & Dataset scenario selectors
+  const scOpts = (data.train_scenarios || [])
     .map((s) => `<option value="${s}">${s}</option>`)
     .join("");
+  const scSel = $("#trainScenarioSelect");
+  scSel.innerHTML = scOpts;
   scSel.onchange = () => selectScenario(scSel.value);
+
+  const dsSel = $("#datasetScenarioSelect");
+  if (dsSel) {
+    dsSel.innerHTML = scOpts;
+    dsSel.onchange = () => selectScenario(dsSel.value);
+  }
 
   // Comparison bar chart & table
   const evals = data.eval_summary || [];
@@ -94,6 +101,9 @@ function renderOverview(data) {
 async function selectScenario(scenario) {
   if (!scenario) return;
   if ($("#trainScenarioSelect").value !== scenario) $("#trainScenarioSelect").value = scenario;
+  if ($("#datasetScenarioSelect") && $("#datasetScenarioSelect").value !== scenario) {
+    $("#datasetScenarioSelect").value = scenario;
+  }
   if ((STATE.overview?.models || []).includes(scenario)) $("#modelSelect").value = scenario;
 
   updateHeroKpis(scenario);
@@ -101,9 +111,22 @@ async function selectScenario(scenario) {
   await loadTraining(scenario);
 
   // Sinkronkan Ringkasan Dataset sesuai dataset yang dipakai skenario ini
-  const dsName = STATE.training?.meta?.data || "final";
+  const dsName = STATE.training?.meta?.data || (scenario === "exp_overfitting" ? "final_small" : "final");
   const dsMap = STATE.overview?.dataset_stats_map || {};
-  const dsStats = dsMap[dsName] || STATE.overview?.dataset_stats;
+  let dsStats = dsMap[dsName] || STATE.overview?.dataset_stats;
+  if (dsName === "final_small" && (!dsStats || dsStats.name !== "final_small") && STATE.overview?.dataset_stats) {
+    const base = STATE.overview.dataset_stats;
+    dsStats = {
+      name: "final_small",
+      classes: base.classes,
+      per_split: {
+        train: { images: 120, background: 0, pushup: 60, squat: 60 },
+        val: base.per_split.val,
+        test: base.per_split.test,
+      },
+      per_source: { subset_train: { images: 120, pushup: 60, squat: 60 } },
+    };
+  }
   if (dsStats) renderDataset(dsStats, scenario);
 
   // Sorot baris aktif di tabel perbandingan
@@ -612,6 +635,13 @@ function renderDataset(stats, scenarioName = "") {
   const ratioLabel = stats.name === "final_small"
     ? "Subset Kecil"
     : `${Math.round((trN / Math.max(totalImages, 1)) * 100)} / ${Math.round((vaN / Math.max(totalImages, 1)) * 100)} / ${Math.round((teN / Math.max(totalImages, 1)) * 100)}`;
+
+  const titleEl = $("#datasetChartTitle");
+  if (titleEl) {
+    titleEl.textContent = stats.name === "final_small"
+      ? "Distribusi Split Dataset — Subset Kecil (120 Train)"
+      : "Distribusi Split Dataset (70 / 20 / 10)";
+  }
 
   $("#datasetSummaryCards").innerHTML = `
     <div class="ds-card"><span>Total Gambar (${stats.name})</span><strong>${totalImages}</strong><small>${scenarioName ? `Skenario: ${scenarioName} · ` : ""}${sources || "Dataset final"}</small></div>
