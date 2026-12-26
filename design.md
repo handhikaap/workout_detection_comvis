@@ -52,14 +52,14 @@
 ### 2.2 Typography
 Import Google Fonts:
 ```html
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&family=Source+Serif+4:wght@600;700&display=swap" rel="stylesheet">
 ```
 
 | Role | Font Family | Size | Weight | Line Height | Tracking |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Hero Display** | `Inter` | `80px` (mobile `44px`) | `800` | `0.96` | `-2.4px` |
-| **Editorial H2** | `Playfair Display` | `38px–40px` | `700` | `1.20` | `-0.4px` |
-| **Banner / Stat Value** | `Playfair Display` | `28px–32px` | `700` | `1.15` | `0` |
+| **Editorial H2** | `Source Serif 4` / `Georgia` | `38px–40px` | `700` | `1.20` | `-0.4px` |
+| **Banner / Stat Value** | `Source Serif 4` / `Georgia` | `28px–32px` | `700` | `1.15` | `0` |
 | **Card Title** | `Inter` | `16px` | `700` | `1.40` | `0` |
 | **Body Primary** | `Inter` | `15px` | `400` | `1.70` | `0` |
 | **Body / UI Compact** | `Inter` | `13px–14px` | `500–600` | `1.55` | `0` |
