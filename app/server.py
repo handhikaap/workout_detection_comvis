@@ -42,8 +42,8 @@ _MODEL_CACHE: dict[str, YOLO] = {}
 _VIDEO_JOBS: dict[str, dict] = {}
 
 CLASS_COLORS = {
-    "pushup": (16, 185, 129),   # Emerald (BGR: 129, 185, 16 -> converted below)
-    "squat": (56, 189, 248),    # Sky Cyan
+    "pushup": (0, 119, 245),    # Electric Court Blue #0077F5
+    "squat": (17, 24, 39),      # Editorial Ink #111827
 }
 
 
@@ -88,7 +88,7 @@ def draw_detections(frame: np.ndarray, res) -> tuple[np.ndarray, list[dict]]:
         ty1 = max(0, y1 - th - 14)
         cv2.rectangle(img, (x1, ty1), (x1 + tw + 16, ty1 + th + 12), color, -1)
         cv2.putText(img, text, (x1 + 8, ty1 + th + 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (10, 15, 25), 2, cv2.LINE_AA)
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
         detections.append({
             "label": label,
